@@ -1,0 +1,640 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isCurrency(val) {
+      return val in ['SAR', 'USD', 'YER'];
+    }
+
+    function isAccountScope(val) {
+      return val in ['HAJJ', 'GENERAL'];
+    }
+
+    function isTravelMode(val) {
+      return val in ['AIR', 'AIR_EXTERNAL', 'LAND'];
+    }
+
+    function validCreateTimestamps(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function validUpdateTimestamps() {
+      return incoming().createdAt == existing().createdAt &&
+             incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+
+    function isValidAgencySettings(data) {
+      return isStr(data.agencyName, 1, 120) &&
+             isOptStr(data, 'branchName', 100) &&
+             isOptStr(data, 'phone', 40) &&
+             isOptStr(data, 'licenseNo', 60) &&
+             isStr(data.activeSeason, 1, 60) &&
+             data.userRole in ['GENERAL_MANAGER', 'ACCOUNTANT', 'HAJJ_OPS'] &&
+             data.nextReceiptSeq is int && data.nextReceiptSeq >= 1 && data.nextReceiptSeq <= 10000000;
+    }
+
+    function isValidExchangeRate(data) {
+      return isStr(data.effectiveDate, 4, 30) &&
+             isNum(data.usdToSar, 0.01, 1000) &&
+             isNum(data.sarToYer, 0.01, 100000) &&
+             isNum(data.usdToYer, 0.01, 500000) &&
+             isOptStr(data, 'note', 200);
+    }
+
+    function isValidTariff(data) {
+      return isStr(data.season, 1, 60) &&
+             isTravelMode(data.travelMode) &&
+             isNum(data.programPrice, 0, 100000000) &&
+             isNum(data.programCost, 0, 100000000) &&
+             isCurrency(data.programCurrency) &&
+             isNum(data.ticketPrice, 0, 100000000) &&
+             isNum(data.ticketCost, 0, 100000000) &&
+             isCurrency(data.ticketCurrency);
+    }
+
+    function isValidAgent(data) {
+      return isStr(data.name, 1, 120) &&
+             isStr(data.phone, 0, 40) &&
+             isOptStr(data, 'city', 80) &&
+             isNum(data.openingSar, -100000000, 100000000) &&
+             isNum(data.openingUsd, -100000000, 100000000) &&
+             isNum(data.openingYer, -1000000000, 1000000000) &&
+             isNum(data.creditSar, 0, 100000000) &&
+             isNum(data.creditUsd, 0, 100000000) &&
+             isNum(data.creditYer, 0, 1000000000) &&
+             isOptStr(data, 'notes', 500);
+    }
+
+    function isValidCustomer(data) {
+      return isStr(data.name, 1, 120) &&
+             isStr(data.phone, 0, 40) &&
+             isOptStr(data, 'city', 80) &&
+             isOptStr(data, 'agentId', 128) &&
+             isOptStr(data, 'agentName', 120) &&
+             isNum(data.openingSar, -100000000, 100000000) &&
+             isNum(data.openingUsd, -100000000, 100000000) &&
+             isNum(data.openingYer, -1000000000, 1000000000) &&
+             isOptStr(data, 'notes', 500);
+    }
+
+    function isValidPilgrim(data) {
+      return isStr(data.fullName, 1, 140) &&
+             isStr(data.passportNumber, 1, 40) &&
+             isStr(data.passportExpiryDate, 8, 20) &&
+             isStr(data.birthDate, 8, 20) &&
+             data.gender in ['MALE', 'FEMALE'] &&
+             isOptStr(data, 'phone', 40) &&
+             isOptStr(data, 'hostPhone', 40) &&
+             isOptStr(data, 'mahramName', 120) &&
+             isOptStr(data, 'mahramRelation', 60) &&
+             isTravelMode(data.travelMode) &&
+             isOptStr(data, 'customerId', 128) &&
+             isOptStr(data, 'customerName', 120) &&
+             isOptStr(data, 'agentId', 128) &&
+             isOptStr(data, 'agentName', 120) &&
+             isOptStr(data, 'issuerName', 120) &&
+             isOptStr(data, 'recordGroup', 80) &&
+             data.hasPassport is bool &&
+             data.hasPhotos is bool &&
+             data.hasFeesPaid is bool &&
+             isOptStr(data, 'notes', 500);
+    }
+
+    function isValidHajjBooking(data) {
+      return isStr(data.groupId, 1, 128) &&
+             data.primaryMember is bool &&
+             isStr(data.season, 1, 60) &&
+             isStr(data.pilgrimId, 1, 128) &&
+             isStr(data.pilgrimName, 1, 140) &&
+             isOptStr(data, 'customerId', 128) &&
+             isOptStr(data, 'customerName', 120) &&
+             isOptStr(data, 'agentId', 128) &&
+             isOptStr(data, 'agentName', 120) &&
+             isOptStr(data, 'issuerId', 128) &&
+             isOptStr(data, 'issuerName', 120) &&
+             isTravelMode(data.travelMode) &&
+             isNum(data.programPrice, 0, 100000000) &&
+             isNum(data.programCost, 0, 100000000) &&
+             isCurrency(data.programCurrency) &&
+             isNum(data.ticketPrice, 0, 100000000) &&
+             isNum(data.ticketCost, 0, 100000000) &&
+             isCurrency(data.ticketCurrency) &&
+             isNum(data.exchangeRateUsdToSar, 0.01, 1000) &&
+             isNum(data.discountAmount, 0, 100000000) &&
+             isOptStr(data, 'discountReason', 300) &&
+             isNum(data.paidProgram, 0, 100000000) &&
+             isNum(data.paidTicket, 0, 100000000) &&
+             data.status in ['ACTIVE', 'CANCELLED'] &&
+             isStr(data.bookingDate, 8, 20) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidRoom(data) {
+      return isStr(data.season, 1, 60) &&
+             data.city in ['MAKKAH', 'MADINAH'] &&
+             isStr(data.hotelName, 1, 120) &&
+             isStr(data.roomNumber, 1, 40) &&
+             data.capacity is int && data.capacity >= 2 && data.capacity <= 5 &&
+             data.genderType in ['MALE', 'FEMALE', 'FAMILY'] &&
+             data.occupantIds is list && data.occupantIds.size() <= 5 &&
+             (data.occupantIds.size() == 0 || data.occupantIds[0] is string) &&
+             data.occupantNames is list && data.occupantNames.size() <= 5 &&
+             (data.occupantNames.size() == 0 || data.occupantNames[0] is string);
+    }
+
+    function isValidGeneralBooking(data) {
+      return data.serviceType in ['UMRAH', 'FAMILY_VISIT', 'WORK_VISA', 'FLIGHT_TICKET', 'SECURITY_CLEARANCE', 'OMAN_VISA', 'UMRAH_RENEWAL', 'CASH_TRANSFER'] &&
+             isStr(data.title, 1, 160) &&
+             isOptStr(data, 'customerId', 128) &&
+             isOptStr(data, 'customerName', 120) &&
+             isOptStr(data, 'agentId', 128) &&
+             isOptStr(data, 'agentName', 120) &&
+             isOptStr(data, 'issuerId', 128) &&
+             isOptStr(data, 'issuerName', 120) &&
+             data.travelerCount is int && data.travelerCount >= 1 && data.travelerCount <= 200 &&
+             isNum(data.saleAmount, 0, 1000000000) &&
+             isNum(data.costAmount, 0, 1000000000) &&
+             isCurrency(data.currency) &&
+             isNum(data.exchangeRateUsdToSar, 0.01, 1000) &&
+             isNum(data.discountAmount, 0, 1000000000) &&
+             isOptStr(data, 'discountReason', 300) &&
+             isNum(data.paidAmount, 0, 1000000000) &&
+             data.stage in ['NEW', 'MINISTRY', 'VISA_ISSUED', 'CANCELLED', 'COMPLETED'] &&
+             isStr(data.bookingDate, 8, 20) &&
+             isOptStr(data, 'notes', 500) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidReceipt(data) {
+      return isStr(data.receiptNumber, 1, 60) &&
+             isAccountScope(data.accountScope) &&
+             data.payerType in ['CUSTOMER', 'AGENT', 'PILGRIM'] &&
+             isStr(data.payerId, 1, 128) &&
+             isStr(data.payerName, 1, 140) &&
+             isNum(data.amount, 0.01, 1000000000) &&
+             isCurrency(data.currency) &&
+             isNum(data.exchangeRate, 0.0001, 100000) &&
+             isNum(data.discountAmount, 0, 1000000000) &&
+             isOptStr(data, 'discountReason', 300) &&
+             data.paymentMethod in ['CASH', 'BANK'] &&
+             isOptStr(data, 'bankId', 128) &&
+             isOptStr(data, 'bankName', 120) &&
+             isStr(data.receiptDate, 8, 20) &&
+             data.allocationLines is list && data.allocationLines.size() <= 50 &&
+             (data.allocationLines.size() == 0 || data.allocationLines[0] is string) &&
+             isOptStr(data, 'note', 500) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidIssuer(data) {
+      return isStr(data.name, 1, 140) &&
+             data.accountScope in ['HAJJ', 'GENERAL', 'BOTH'] &&
+             isOptStr(data, 'phone', 40) &&
+             isNum(data.dueProgramSar, 0, 1000000000) &&
+             isNum(data.dueTicketSar, 0, 1000000000) &&
+             isNum(data.dueUsd, 0, 1000000000) &&
+             isNum(data.dueYer, 0, 10000000000) &&
+             isNum(data.creditRefundSar, 0, 1000000000) &&
+             isNum(data.paidSar, 0, 1000000000) &&
+             isNum(data.paidUsd, 0, 1000000000) &&
+             isNum(data.paidYer, 0, 10000000000);
+    }
+
+    function isValidBankAccount(data) {
+      return isStr(data.name, 1, 120) &&
+             isOptStr(data, 'accountNumber', 80) &&
+             data.kind in ['BANK', 'CASHBOX'] &&
+             isNum(data.openingSar, -1000000000, 1000000000) &&
+             isNum(data.openingUsd, -1000000000, 1000000000) &&
+             isNum(data.openingYer, -10000000000, 10000000000);
+    }
+
+    function isValidBankEntry(data) {
+      return isStr(data.bankId, 1, 128) &&
+             isStr(data.bankName, 1, 120) &&
+             isAccountScope(data.accountScope) &&
+             data.entryType in ['INFLOW', 'ISSUER_PAYOUT', 'EXPENSE', 'REFUND'] &&
+             isNum(data.amount, 0.01, 10000000000) &&
+             isCurrency(data.currency) &&
+             isOptStr(data, 'referenceNo', 80) &&
+             isStr(data.description, 1, 300) &&
+             isStr(data.entryDate, 8, 20) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidExpense(data) {
+      return isAccountScope(data.accountScope) &&
+             isStr(data.category, 1, 100) &&
+             isNum(data.amount, 0.01, 10000000000) &&
+             isCurrency(data.currency) &&
+             isStr(data.bankId, 1, 128) &&
+             isStr(data.bankName, 1, 120) &&
+             isStr(data.description, 1, 300) &&
+             isStr(data.expenseDate, 8, 20) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidStaffUser(data) {
+      return isStr(data.displayName, 1, 120) &&
+             isStr(data.loginId, 3, 120) &&
+             data.loginType in ['USERNAME', 'EMAIL'] &&
+             isStr(data.passwordHash, 20, 256) &&
+             data.role in ['GENERAL_MANAGER', 'ACCOUNTANT', 'HAJJ_OPS'] &&
+             isOptStr(data, 'branch', 100) &&
+             data.active is bool &&
+             data.mustChangePassword is bool &&
+             isOptStr(data, 'notes', 300) &&
+             isOptStr(data, 'createdByEmail', 120) &&
+             !('password' in data);
+    }
+
+    function isValidHoneyUnit(data) {
+      return isStr(data.name, 1, 80) &&
+             data.unitKind in ['WEIGHT_GRAM', 'PIECE'] &&
+             isNum(data.factorToBase, 0.01, 1000000) &&
+             data.isDefault is bool;
+    }
+
+    function isValidHoneyItem(data) {
+      return isStr(data.name, 1, 140) &&
+             data.category in ['HONEY', 'BEE_PRODUCT', 'OTHER'] &&
+             data.baseUnitKind in ['WEIGHT_GRAM', 'PIECE'] &&
+             isOptStr(data, 'origin', 100) &&
+             isOptStr(data, 'sku', 60) &&
+             isNum(data.stockBaseQty, 0, 1000000000) &&
+             isNum(data.minStockAlertBase, 0, 1000000000) &&
+             isNum(data.avgCostPerBase, 0, 100000000) &&
+             isNum(data.defaultSalePricePerMain, 0, 1000000000) &&
+             isCurrency(data.currency) &&
+             isOptStr(data, 'notes', 400);
+    }
+
+    function isValidHoneyPurchase(data) {
+      return isStr(data.invoiceNo, 1, 60) &&
+             isStr(data.itemId, 1, 128) &&
+             isStr(data.itemName, 1, 140) &&
+             isOptStr(data, 'supplierName', 120) &&
+             isOptStr(data, 'supplierPhone', 40) &&
+             isStr(data.unitId, 1, 128) &&
+             isStr(data.unitName, 1, 80) &&
+             data.unitKind in ['WEIGHT_GRAM', 'PIECE'] &&
+             isNum(data.quantity, 0.001, 1000000) &&
+             isNum(data.factorToBase, 0.01, 1000000) &&
+             isNum(data.grossBaseQty, 0.001, 1000000000) &&
+             isNum(data.wastageBaseQty, 0, 1000000000) &&
+             isNum(data.netBaseQty, 0.001, 1000000000) &&
+             isNum(data.unitCost, 0, 1000000000) &&
+             isNum(data.totalCost, 0, 10000000000) &&
+             isNum(data.paidAmount, 0, 10000000000) &&
+             isCurrency(data.currency) &&
+             isOptStr(data, 'batchNo', 60) &&
+             isStr(data.purchaseDate, 8, 20) &&
+             isOptStr(data, 'notes', 400) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    function isValidHoneySale(data) {
+      return isStr(data.invoiceNo, 1, 60) &&
+             isStr(data.itemId, 1, 128) &&
+             isStr(data.itemName, 1, 140) &&
+             isOptStr(data, 'customerName', 120) &&
+             isOptStr(data, 'customerPhone', 40) &&
+             isStr(data.unitId, 1, 128) &&
+             isStr(data.unitName, 1, 80) &&
+             data.unitKind in ['WEIGHT_GRAM', 'PIECE'] &&
+             isNum(data.quantity, 0.001, 1000000) &&
+             isNum(data.factorToBase, 0.01, 1000000) &&
+             isNum(data.baseQtySold, 0.001, 1000000000) &&
+             isNum(data.unitPrice, 0, 1000000000) &&
+             isNum(data.grossAmount, 0, 10000000000) &&
+             isNum(data.discountAmount, 0, 10000000000) &&
+             isNum(data.netAmount, 0, 10000000000) &&
+             isNum(data.costSnapshot, 0, 10000000000) &&
+             isNum(data.paidAmount, 0, 10000000000) &&
+             isCurrency(data.currency) &&
+             data.paymentMethod in ['CASH', 'BANK'] &&
+             isStr(data.saleDate, 8, 20) &&
+             isOptStr(data, 'notes', 400) &&
+             isStr(data.clientRequestId, 1, 128);
+    }
+
+    // --- USER-SCOPED SUBCOLLECTIONS ---
+    match /users/{userId} {
+
+      match /agency_settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow create: if isOwner(userId) && isValidId(settingId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['agencyName', 'activeSeason', 'userRole', 'nextReceiptSeq', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['agencyName', 'branchName', 'phone', 'licenseNo', 'activeSeason', 'userRole', 'nextReceiptSeq', 'createdAt', 'updatedAt']) &&
+                         isValidAgencySettings(incoming());
+        allow update: if isValidAgencySettings(incoming()) && isOwner(userId) && isValidId(settingId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['agencyName', 'branchName', 'phone', 'licenseNo', 'activeSeason', 'userRole', 'nextReceiptSeq', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /exchange_rates/{rateId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(rateId);
+        allow create: if isOwner(userId) && isValidId(rateId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['effectiveDate', 'usdToSar', 'sarToYer', 'usdToYer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['effectiveDate', 'usdToSar', 'sarToYer', 'usdToYer', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidExchangeRate(incoming());
+        allow update: if isValidExchangeRate(incoming()) && isOwner(userId) && isValidId(rateId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['effectiveDate', 'usdToSar', 'sarToYer', 'usdToYer', 'note', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(rateId);
+      }
+
+      match /tariffs/{tariffId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(tariffId);
+        allow create: if isOwner(userId) && isValidId(tariffId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['season', 'travelMode', 'programPrice', 'programCost', 'programCurrency', 'ticketPrice', 'ticketCost', 'ticketCurrency', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['season', 'travelMode', 'programPrice', 'programCost', 'programCurrency', 'ticketPrice', 'ticketCost', 'ticketCurrency', 'createdAt', 'updatedAt']) &&
+                         isValidTariff(incoming());
+        allow update: if isValidTariff(incoming()) && isOwner(userId) && isValidId(tariffId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['season', 'travelMode', 'programPrice', 'programCost', 'programCurrency', 'ticketPrice', 'ticketCost', 'ticketCurrency', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(tariffId);
+      }
+
+      match /agents/{agentId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(agentId);
+        allow create: if isOwner(userId) && isValidId(agentId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'phone', 'openingSar', 'openingUsd', 'openingYer', 'creditSar', 'creditUsd', 'creditYer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'phone', 'city', 'openingSar', 'openingUsd', 'openingYer', 'creditSar', 'creditUsd', 'creditYer', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidAgent(incoming());
+        allow update: if isValidAgent(incoming()) && isOwner(userId) && isValidId(agentId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'city', 'openingSar', 'openingUsd', 'openingYer', 'creditSar', 'creditUsd', 'creditYer', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(agentId);
+      }
+
+      match /customers/{customerId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(customerId);
+        allow create: if isOwner(userId) && isValidId(customerId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'phone', 'openingSar', 'openingUsd', 'openingYer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'phone', 'city', 'agentId', 'agentName', 'openingSar', 'openingUsd', 'openingYer', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidCustomer(incoming());
+        allow update: if isValidCustomer(incoming()) && isOwner(userId) && isValidId(customerId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'city', 'agentId', 'agentName', 'openingSar', 'openingUsd', 'openingYer', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(customerId);
+      }
+
+      match /pilgrims/{pilgrimId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(pilgrimId);
+        allow create: if isOwner(userId) && isValidId(pilgrimId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['fullName', 'passportNumber', 'passportExpiryDate', 'birthDate', 'gender', 'travelMode', 'hasPassport', 'hasPhotos', 'hasFeesPaid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['fullName', 'passportNumber', 'passportExpiryDate', 'birthDate', 'gender', 'phone', 'hostPhone', 'mahramName', 'mahramRelation', 'travelMode', 'customerId', 'customerName', 'agentId', 'agentName', 'issuerName', 'recordGroup', 'hasPassport', 'hasPhotos', 'hasFeesPaid', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidPilgrim(incoming());
+        allow update: if isValidPilgrim(incoming()) && isOwner(userId) && isValidId(pilgrimId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'passportNumber', 'passportExpiryDate', 'birthDate', 'gender', 'phone', 'hostPhone', 'mahramName', 'mahramRelation', 'travelMode', 'customerId', 'customerName', 'agentId', 'agentName', 'issuerName', 'recordGroup', 'hasPassport', 'hasPhotos', 'hasFeesPaid', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(pilgrimId);
+      }
+
+      match /hajj_bookings/{bookingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(bookingId);
+        allow create: if isOwner(userId) && isValidId(bookingId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['groupId', 'primaryMember', 'season', 'pilgrimId', 'pilgrimName', 'travelMode', 'programPrice', 'programCost', 'programCurrency', 'ticketPrice', 'ticketCost', 'ticketCurrency', 'exchangeRateUsdToSar', 'discountAmount', 'paidProgram', 'paidTicket', 'status', 'bookingDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['groupId', 'primaryMember', 'season', 'pilgrimId', 'pilgrimName', 'customerId', 'customerName', 'agentId', 'agentName', 'issuerId', 'issuerName', 'travelMode', 'programPrice', 'programCost', 'programCurrency', 'ticketPrice', 'ticketCost', 'ticketCurrency', 'exchangeRateUsdToSar', 'discountAmount', 'discountReason', 'paidProgram', 'paidTicket', 'status', 'bookingDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidHajjBooking(incoming());
+        allow update: if isValidHajjBooking(incoming()) && isOwner(userId) && isValidId(bookingId) &&
+                         validUpdateTimestamps() &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['issuerId', 'issuerName', 'programPrice', 'programCost', 'ticketPrice', 'ticketCost', 'discountAmount', 'discountReason', 'paidProgram', 'paidTicket', 'status', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(bookingId);
+      }
+
+      match /rooms/{roomId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(roomId);
+        allow create: if isOwner(userId) && isValidId(roomId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['season', 'city', 'hotelName', 'roomNumber', 'capacity', 'genderType', 'occupantIds', 'occupantNames', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['season', 'city', 'hotelName', 'roomNumber', 'capacity', 'genderType', 'occupantIds', 'occupantNames', 'createdAt', 'updatedAt']) &&
+                         isValidRoom(incoming());
+        allow update: if isValidRoom(incoming()) && isOwner(userId) && isValidId(roomId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['hotelName', 'roomNumber', 'capacity', 'genderType', 'occupantIds', 'occupantNames', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(roomId);
+      }
+
+      match /general_bookings/{bookingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(bookingId);
+        allow create: if isOwner(userId) && isValidId(bookingId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['serviceType', 'title', 'travelerCount', 'saleAmount', 'costAmount', 'currency', 'exchangeRateUsdToSar', 'discountAmount', 'paidAmount', 'stage', 'bookingDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['serviceType', 'title', 'customerId', 'customerName', 'agentId', 'agentName', 'issuerId', 'issuerName', 'travelerCount', 'saleAmount', 'costAmount', 'currency', 'exchangeRateUsdToSar', 'discountAmount', 'discountReason', 'paidAmount', 'stage', 'bookingDate', 'notes', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidGeneralBooking(incoming());
+        allow update: if isValidGeneralBooking(incoming()) && isOwner(userId) && isValidId(bookingId) &&
+                         validUpdateTimestamps() &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'issuerId', 'issuerName', 'saleAmount', 'costAmount', 'discountAmount', 'discountReason', 'paidAmount', 'stage', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(bookingId);
+      }
+
+      match /receipts/{receiptId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(receiptId);
+        allow create: if isOwner(userId) && isValidId(receiptId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['receiptNumber', 'accountScope', 'payerType', 'payerId', 'payerName', 'amount', 'currency', 'exchangeRate', 'discountAmount', 'paymentMethod', 'receiptDate', 'allocationLines', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['receiptNumber', 'accountScope', 'payerType', 'payerId', 'payerName', 'amount', 'currency', 'exchangeRate', 'discountAmount', 'discountReason', 'paymentMethod', 'bankId', 'bankName', 'receiptDate', 'allocationLines', 'note', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidReceipt(incoming());
+        // Receipts preserve original cash amount & exchange rate after issuance
+        allow update: if isValidReceipt(incoming()) && isOwner(userId) && isValidId(receiptId) &&
+                         validUpdateTimestamps() &&
+                         incoming().amount == existing().amount &&
+                         incoming().currency == existing().currency &&
+                         incoming().exchangeRate == existing().exchangeRate &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['note', 'allocationLines', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /issuers/{issuerId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(issuerId);
+        allow create: if isOwner(userId) && isValidId(issuerId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'accountScope', 'dueProgramSar', 'dueTicketSar', 'dueUsd', 'dueYer', 'creditRefundSar', 'paidSar', 'paidUsd', 'paidYer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'accountScope', 'phone', 'dueProgramSar', 'dueTicketSar', 'dueUsd', 'dueYer', 'creditRefundSar', 'paidSar', 'paidUsd', 'paidYer', 'createdAt', 'updatedAt']) &&
+                         isValidIssuer(incoming());
+        allow update: if isValidIssuer(incoming()) && isOwner(userId) && isValidId(issuerId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountScope', 'phone', 'dueProgramSar', 'dueTicketSar', 'dueUsd', 'dueYer', 'creditRefundSar', 'paidSar', 'paidUsd', 'paidYer', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(issuerId);
+      }
+
+      match /banks/{bankId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(bankId);
+        allow create: if isOwner(userId) && isValidId(bankId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'kind', 'openingSar', 'openingUsd', 'openingYer', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'accountNumber', 'kind', 'openingSar', 'openingUsd', 'openingYer', 'createdAt', 'updatedAt']) &&
+                         isValidBankAccount(incoming());
+        allow update: if isValidBankAccount(incoming()) && isOwner(userId) && isValidId(bankId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountNumber', 'kind', 'openingSar', 'openingUsd', 'openingYer', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(bankId);
+      }
+
+      match /bank_entries/{entryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow create: if isOwner(userId) && isValidId(entryId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['bankId', 'bankName', 'accountScope', 'entryType', 'amount', 'currency', 'description', 'entryDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['bankId', 'bankName', 'accountScope', 'entryType', 'amount', 'currency', 'referenceNo', 'description', 'entryDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidBankEntry(incoming());
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow create: if isOwner(userId) && isValidId(expenseId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['accountScope', 'category', 'amount', 'currency', 'bankId', 'bankName', 'description', 'expenseDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['accountScope', 'category', 'amount', 'currency', 'bankId', 'bankName', 'description', 'expenseDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidExpense(incoming());
+        allow update: if isValidExpense(incoming()) && isOwner(userId) && isValidId(expenseId) &&
+                         validUpdateTimestamps() &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['category', 'description', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /staff_users/{staffId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(staffId);
+        allow create: if isOwner(userId) && isValidId(staffId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['displayName', 'loginId', 'loginType', 'passwordHash', 'role', 'active', 'mustChangePassword', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['displayName', 'loginId', 'loginType', 'passwordHash', 'role', 'branch', 'active', 'mustChangePassword', 'notes', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+                         isValidStaffUser(incoming());
+        allow update: if isValidStaffUser(incoming()) && isOwner(userId) && isValidId(staffId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'loginId', 'loginType', 'passwordHash', 'role', 'branch', 'active', 'mustChangePassword', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(staffId);
+      }
+
+      match /honey_units/{unitId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(unitId);
+        allow create: if isOwner(userId) && isValidId(unitId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'unitKind', 'factorToBase', 'isDefault', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'unitKind', 'factorToBase', 'isDefault', 'createdAt', 'updatedAt']) &&
+                         isValidHoneyUnit(incoming());
+        allow update: if isValidHoneyUnit(incoming()) && isOwner(userId) && isValidId(unitId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'unitKind', 'factorToBase', 'isDefault', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(unitId);
+      }
+
+      match /honey_items/{itemId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow create: if isOwner(userId) && isValidId(itemId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['name', 'category', 'baseUnitKind', 'stockBaseQty', 'minStockAlertBase', 'avgCostPerBase', 'defaultSalePricePerMain', 'currency', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'category', 'baseUnitKind', 'origin', 'sku', 'stockBaseQty', 'minStockAlertBase', 'avgCostPerBase', 'defaultSalePricePerMain', 'currency', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidHoneyItem(incoming());
+        allow update: if isValidHoneyItem(incoming()) && isOwner(userId) && isValidId(itemId) &&
+                         validUpdateTimestamps() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'origin', 'sku', 'stockBaseQty', 'minStockAlertBase', 'avgCostPerBase', 'defaultSalePricePerMain', 'currency', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      match /honey_purchases/{purchaseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(purchaseId);
+        allow create: if isOwner(userId) && isValidId(purchaseId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['invoiceNo', 'itemId', 'itemName', 'unitId', 'unitName', 'unitKind', 'quantity', 'factorToBase', 'grossBaseQty', 'wastageBaseQty', 'netBaseQty', 'unitCost', 'totalCost', 'paidAmount', 'currency', 'purchaseDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['invoiceNo', 'itemId', 'itemName', 'supplierName', 'supplierPhone', 'unitId', 'unitName', 'unitKind', 'quantity', 'factorToBase', 'grossBaseQty', 'wastageBaseQty', 'netBaseQty', 'unitCost', 'totalCost', 'paidAmount', 'currency', 'batchNo', 'purchaseDate', 'notes', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidHoneyPurchase(incoming());
+        allow update: if isValidHoneyPurchase(incoming()) && isOwner(userId) && isValidId(purchaseId) &&
+                         validUpdateTimestamps() &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(purchaseId);
+      }
+
+      match /honey_sales/{saleId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(saleId);
+        allow create: if isOwner(userId) && isValidId(saleId) &&
+                         validCreateTimestamps(incoming()) &&
+                         incoming().keys().hasAll(['invoiceNo', 'itemId', 'itemName', 'unitId', 'unitName', 'unitKind', 'quantity', 'factorToBase', 'baseQtySold', 'unitPrice', 'grossAmount', 'discountAmount', 'netAmount', 'costSnapshot', 'paidAmount', 'currency', 'paymentMethod', 'saleDate', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['invoiceNo', 'itemId', 'itemName', 'customerName', 'customerPhone', 'unitId', 'unitName', 'unitKind', 'quantity', 'factorToBase', 'baseQtySold', 'unitPrice', 'grossAmount', 'discountAmount', 'netAmount', 'costSnapshot', 'paidAmount', 'currency', 'paymentMethod', 'saleDate', 'notes', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         isValidHoneySale(incoming());
+        allow update: if isValidHoneySale(incoming()) && isOwner(userId) && isValidId(saleId) &&
+                         validUpdateTimestamps() &&
+                         incoming().clientRequestId == existing().clientRequestId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(saleId);
+      }
+    }
+  }
+}

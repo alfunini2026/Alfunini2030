@@ -1,0 +1,6 @@
+{
+  "name": "وكالة الفنيني",
+  "description": "نظام سحابي متكامل لإدارة وكالة الفنيني للسفريات والسياحة وخدمات الحج والعمرة متعددة العملات والفروع مع دعم العمل دون اتصال.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
